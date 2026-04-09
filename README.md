@@ -138,6 +138,14 @@ Leaderboard tools:
 
 [`viewer.html`](C:/Users/Ian/Documents/Quant%20Factory%20Public/viewer.html) can parse dropped-in `LEADERBOARD.md`, `PERMUTATION_LEADERBOARD.md`, and `WFO_LEADERBOARD.md` files.
 
+## Numba Fast Path
+
+Signal generation can run through `@njit`-compiled indicators instead of pandas_ta. This skips the Polars/Pandas bridges and runs at native speed.
+
+Set `numba_fast_path = True` on a cartridge class and implement `generate_signals_numba` as a `@staticmethod`. See `strategies/ema_slope.py` for the pattern. Cartridges without a numba path fall back to pandas_ta as before.
+
+Included indicators (`engine/numba_indicators.py`): `ema`, `atr`, `slope`, `kama`, `rsi`, `adx`, `chop`, `obv`. All match pandas_ta output within floating point.
+
 ## More Detail
 
 For the operator-facing command reference, see [`MANUAL.md`](C:/Users/Ian/Documents/Quant%20Factory%20Public/MANUAL.md).

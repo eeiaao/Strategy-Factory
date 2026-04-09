@@ -219,7 +219,73 @@ Apply changes:
 .\.venv\Scripts\python.exe scripts\rename_wfo_reports.py --apply
 ```
 
-## 9. Notes
+## 9. Writing A Numba Cartridge
+
+Any cartridge can opt into the numba fast path for faster signal generation. The pandas_ta path still works and stays as the fallback.
+
+Steps:
+
+1. Import the indicators you need from `engine.numba_indicators`
+2. Write a `@njit` function that takes `(close, high, low, ...)` and returns signal arrays
+3. Set `numba_fast_path = True` on the class
+4. Add `generate_signals_numba` as a `@staticmethod` that calls your `@njit` function
+
+Example (from `strategies/ema_slope.py`):
+
+```python
+from engine.numba_indicators import ema, slope, atr
+from numba import njit
+
+@njit
+def _ema_slope_signals(close, high, low, ema_length, slope_length, atr_length, threshold):
+    ema_arr = ema(close, ema_length)
+    slope_arr = slope(ema_arr, slope_length)
+    atr_arr = atr(high, low, close, atr_length)
+    n = len(close)
+    sig_long = np.zeros(n, dtype=np.int8)
+    sig_short = np.zeros(n, dtype=np.int8)
+    for i in range(n):
+        s = slope_arr[i]
+        a = atr_arr[i]
+        if np.isnan(s) or np.isnan(a) or a <= 0:
+            continue
+        norm = s / a
+        if norm > threshold:
+            sig_long[i] = 1
+        elif norm < -threshold:
+            sig_short[i] = -1
+    return sig_long, sig_short
+
+class EMASlope(BaseStrategy):
+    numba_fast_path = True
+
+    @staticmethod
+    def generate_signals_numba(close, high, low, volume, params):
+        return _ema_slope_signals(
+            close, high, low,
+            params.get("ema_length", 50),
+            params.get("slope_length", 1),
+            14,
+            params.get("slope_threshold", 0.0),
+        )
+```
+
+Directional cartridges return `(signal_long, signal_short)`. Magnitude cartridges return `(signal_magnitude,)`.
+
+The `@njit` function must produce the same signals as the pandas_ta path. Run both and compare before declaring a cartridge numba-ready.
+
+Available indicators in `engine/numba_indicators.py`:
+
+- `ema(close, length)` -- pandas_ta.ema
+- `atr(high, low, close, length)` -- pandas_ta.atr
+- `slope(close, length)` -- pandas_ta.slope
+- `kama(close, length)` -- pandas_ta.kama
+- `rsi(close, length)` -- pandas_ta.rsi
+- `adx(high, low, close, length)` -- pandas_ta.adx (first column)
+- `chop(high, low, close, length)` -- pandas_ta.chop
+- `obv(close, volume)` -- pandas_ta.obv
+
+## 10. Notes
 
 - This repo ships no vault data or reports
 - Binance Futures is the only supported downloader target in this release

@@ -1,7 +1,8 @@
 import pandas as pd
+import numpy as np
 import logging
 from abc import ABC, abstractmethod
-from typing import Dict, Any, Literal, Callable, Optional
+from typing import Dict, Any, Literal, Callable, Optional, Tuple
 
 class BaseStrategy(ABC):
     """
@@ -137,6 +138,29 @@ class BaseStrategy(ABC):
         Must return a Series of 1 (Active) or 0 (Inactive).
         """
         pass
+
+    # Optional numba fast path. Set numba_fast_path = True and override
+    # generate_signals_numba as @staticmethod. See strategies/ema_slope.py.
+
+    numba_fast_path: bool = False
+
+    @staticmethod
+    def generate_signals_numba(
+        close: np.ndarray,
+        high: np.ndarray,
+        low: np.ndarray,
+        volume: np.ndarray,
+        params: Dict[str, Any],
+    ) -> Tuple[np.ndarray, ...]:
+        """@njit signal generation on raw numpy arrays.
+
+        Directional: return (signal_long, signal_short)
+        Magnitude: return (signal_magnitude,)
+        """
+        raise NotImplementedError(
+            "numba_fast_path=True but generate_signals_numba() not implemented. "
+            "See strategies/ema_slope.py."
+        )
 
     def run(self) -> pd.DataFrame:
         """

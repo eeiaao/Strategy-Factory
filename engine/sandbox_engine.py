@@ -1,4 +1,5 @@
 import polars as pl
+import numpy as np
 import logging
 from typing import Type, Dict, Any
 from strategies.base_strategy import BaseStrategy
@@ -21,24 +22,55 @@ class SandboxEngine:
         self.params = params or {}
 
     def run(self) -> Dict[str, float]:
-        """
-        Executes the sandbox backtest loop.
-        """
-        # Contract B: Polars -> Pandas via PyArrow
-        # use_pyarrow_extension_array is True by default for Polars to Pandas where applicable,
-        # but we use the simple to_pandas() which uses pyarrow under the hood if available.
-        pandas_df = self.data.to_pandas()
+        """Run backtest. Uses numba path if cartridge has numba_fast_path = True."""
+        if getattr(self.cartridge_class, "numba_fast_path", False):
+            return self._run_numba()
+        return self._run_pandas()
 
-        # Instantiate Cartridge and run to get signals
+    def _run_numba(self) -> Dict[str, float]:
+        """Numba path: skip pandas_ta, run @njit signals, feed into Polars metrics."""
+        close_col = "close" if "close" in self.data.columns else "Close"
+        high_col = "high" if "high" in self.data.columns else "High"
+        low_col = "low" if "low" in self.data.columns else "Low"
+        vol_col = "volume" if "volume" in self.data.columns else "Volume"
+
+        has_symbol = "symbol" in self.data.columns
+        if has_symbol:
+            partitions = self.data.partition_by("symbol", maintain_order=True)
+        else:
+            partitions = [self.data]
+
+        gen = self.cartridge_class.generate_signals_numba
+        signal_arrays = []
+        for chunk in partitions:
+            c = chunk[close_col].to_numpy()
+            h = chunk[high_col].to_numpy()
+            l = chunk[low_col].to_numpy()
+            v = chunk[vol_col].to_numpy() if vol_col in chunk.columns else np.zeros(len(c))
+            signal_arrays.append(gen(c, h, l, v, self.params))
+
+        # 2 arrays = Directional, 1 = Magnitude
+        if len(signal_arrays[0]) == 2:
+            all_long = np.concatenate([s[0] for s in signal_arrays])
+            all_short = np.concatenate([s[1] for s in signal_arrays])
+            df = self.data.with_columns([
+                pl.Series("Signal_Long", all_long),
+                pl.Series("Signal_Short", all_short),
+            ])
+            return self._calculate_directional(df)
+        else:
+            all_mag = np.concatenate([s[0] for s in signal_arrays])
+            df = self.data.with_columns([
+                pl.Series("Signal_Magnitude", all_mag),
+            ])
+            return self._calculate_magnitude(df)
+
+    def _run_pandas(self) -> Dict[str, float]:
+        """Original path: Polars -> Pandas -> pandas_ta -> Polars."""
+        pandas_df = self.data.to_pandas()
         cartridge = self.cartridge_class(pandas_df, self.params)
         signals_pandas = cartridge.run()
-
-        # Bridge back to Polars
-        # Reset index is not strictly required if we are just creating Polars series,
-        # but to ensure horizontal concatenation aligns exactly without index issues:
         signals_polars = pl.from_pandas(signals_pandas)
-
-        # Concatenate horizontally
         df = pl.concat([self.data, signals_polars], how="horizontal")
 
         if cartridge.type == "Directional":

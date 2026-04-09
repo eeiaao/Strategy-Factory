@@ -220,11 +220,9 @@ class PermutationEngine:
                 
             return synth_metric
             
-        tasks = (delayed(worker_transfer)(i) for i in range(self.n_permutations))
-        
         synthetic_metrics = []
-        for res in tqdm(Parallel(n_jobs=self.n_jobs, backend="loky", return_as="generator")(tasks), total=self.n_permutations, desc="Permutations"):
-            synthetic_metrics.append(res)
+        for i in tqdm(range(self.n_permutations), desc="Permutations"):
+            synthetic_metrics.append(worker_transfer(i))
             
         synthetic_metrics_arr = np.array(synthetic_metrics)
         
